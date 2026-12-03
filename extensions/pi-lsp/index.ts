@@ -20,7 +20,7 @@ import {
   type ServerCapabilities,
 } from "vscode-languageserver-protocol";
 import { Type } from "typebox";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Box, Spacer, Text } from "@earendil-works/pi-tui";
 import { loadLspConfig } from "../_shared/config";
 import { isPathIncluded, matchesAnyGlob } from "../_shared/glob";
@@ -30,6 +30,7 @@ import { isExecutableAvailable } from "../_shared/runner";
 import type { LspServerConfig, StoredDiagnostics } from "../_shared/types";
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 45_000;
+const DIAGNOSTICS_ENTRY_TYPE = "pi-lsp-diagnostics";
 const DEFAULT_DIAGNOSTICS_WAIT_MS = 1_500;
 const DEFAULT_MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -160,17 +161,21 @@ function customMessageText(content: unknown, details: unknown): string {
     .join("\n");
 }
 
+function renderDiagnostics(text: string, theme: Theme): Box {
+  const box = new Box(1, 1, (value) => theme.bg("toolSuccessBg", value));
+  box.addChild(new Text(theme.fg("toolTitle", theme.bold("lsp_diagnostics")), 0, 0));
+  if (text.trim()) {
+    box.addChild(new Spacer(1));
+    box.addChild(new Text(theme.fg("toolOutput", text), 0, 0));
+  }
+  return box;
+}
+
 function registerDiagnosticsRenderer(pi: ExtensionAPI): void {
-  pi.registerMessageRenderer("pi-lsp-diagnostics", (message, _options, theme) => {
-    const text = customMessageText(message.content, message.details);
-    const box = new Box(1, 1, (value) => theme.bg("toolSuccessBg", value));
-    box.addChild(new Text(theme.fg("toolTitle", theme.bold("lsp_diagnostics")), 0, 0));
-    if (text.trim()) {
-      box.addChild(new Spacer(1));
-      box.addChild(new Text(theme.fg("toolOutput", text), 0, 0));
-    }
-    return box;
-  });
+  pi.registerEntryRenderer(DIAGNOSTICS_ENTRY_TYPE, (entry, _options, theme) =>
+    renderDiagnostics(customMessageText(undefined, entry.data), theme));
+  pi.registerMessageRenderer(DIAGNOSTICS_ENTRY_TYPE, (message, _options, theme) =>
+    renderDiagnostics(customMessageText(message.content, message.details), theme));
 }
 
 class DiagnosticsStore {
@@ -600,6 +605,13 @@ export default function piLspExtension(pi: ExtensionAPI) {
   const manager = new LspManager();
   registerDiagnosticsRenderer(pi);
 
+  pi.on("context_with_system", ({ messages }) => {
+    // Older sessions saved the display-only card as a message in the model transcript.
+    const filtered = messages.filter((message) =>
+      !(message.role === "custom" && message.customType === DIAGNOSTICS_ENTRY_TYPE && message.content === ""));
+    if (filtered.length !== messages.length) return { messages: filtered };
+  });
+
   pi.on("tool_result", async (event, ctx) => {
     if (event.toolName !== "write" && event.toolName !== "edit") return undefined;
     if (event.isError) return undefined;
@@ -612,12 +624,7 @@ export default function piLspExtension(pi: ExtensionAPI) {
     if (!summary.trim()) return undefined;
 
     if (hasIssueOutput(summary)) {
-      pi.sendMessage({
-        customType: "pi-lsp-diagnostics",
-        content: "",
-        display: true,
-        details: { path: file, summary, toolCallId: event.toolCallId },
-      }, { deliverAs: "steer" });
+      pi.appendEntry(DIAGNOSTICS_ENTRY_TYPE, { path: file, summary, toolCallId: event.toolCallId });
     }
 
     return { content: [...event.content, { type: "text", text: summary }] };

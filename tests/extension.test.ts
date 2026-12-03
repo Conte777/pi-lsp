@@ -95,12 +95,16 @@ test("delivers edit diagnostics and clears them after correction", async () => {
   const output = text(await h.event("main.ts"));
   expect(output).toContain("original tool result");
   expect(output).toContain("main.ts:1:3 - error: wire-fixture: Invalid fixture document [17]");
-  expect(h.messages).toMatchObject([[{ customType: "pi-lsp-diagnostics", details: { toolCallId: "write-call" } }, { deliverAs: "steer" }]]);
+  expect(h.sessionEntries()).toMatchObject([{
+    type: "custom",
+    customType: "pi-lsp-diagnostics",
+    data: { toolCallId: "write-call", summary: expect.stringContaining("Invalid fixture document") },
+  }]);
   expect(await h.call("lsp_diagnostics", { path: "main.ts" })).toContain("Invalid fixture document");
   await h.write("main.ts", "fixed λ");
   expect(text(await h.event("main.ts", "edit"))).toContain("no diagnostics");
   expect(await h.call("lsp_diagnostics", { path: "main.ts" })).toContain("no diagnostics recorded");
-  expect(h.messages).toHaveLength(1);
+  expect(h.sessionEntries()).toHaveLength(1);
   const wire = await h.wire();
   expect(wire.filter((entry) => entry.started)).toHaveLength(1);
   expect(wire.filter((entry) => entry.method === "textDocument/didOpen")).toMatchObject([{ params: { textDocument: { languageId: "typescript", version: 1, text: "BROKEN λ" } } }]);
