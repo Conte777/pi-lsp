@@ -33,11 +33,11 @@ export async function createHarness() {
   const loaded = await loadExtensions([extensionPath], cwd);
   expect(loaded.errors).toEqual([]);
   expect(loaded.extensions).toHaveLength(1);
-  const messages: unknown[] = [];
-  loaded.runtime.sendMessage = (...args) => { messages.push(args); };
+  let sessionManager = SessionManager.inMemory(cwd);
+  loaded.runtime.appendEntry = sessionManager.appendCustomEntry.bind(sessionManager);
   // No model operations participate in these tools. Supplying no registry ensures
   // an accidental model dependency fails instead of loading personal credentials.
-  let runner = new ExtensionRunner(loaded.extensions, loaded.runtime, cwd, SessionManager.inMemory(cwd), undefined as unknown as ModelRegistry);
+  let runner = new ExtensionRunner(loaded.extensions, loaded.runtime, cwd, sessionManager, undefined as unknown as ModelRegistry);
   const errors: unknown[] = [];
   runner.onError((error) => errors.push(error));
   let tools = wrapRegisteredTools(runner.getAllRegisteredTools(), runner);
@@ -74,8 +74,9 @@ export async function createHarness() {
     await shutdown();
     const next = await loadExtensions([extensionPath], cwd);
     expect(next.errors).toEqual([]);
-    next.runtime.sendMessage = (...args) => { messages.push(args); };
-    runner = new ExtensionRunner(next.extensions, next.runtime, cwd, SessionManager.inMemory(cwd), undefined as unknown as ModelRegistry);
+    sessionManager = SessionManager.inMemory(cwd);
+    next.runtime.appendEntry = sessionManager.appendCustomEntry.bind(sessionManager);
+    runner = new ExtensionRunner(next.extensions, next.runtime, cwd, sessionManager, undefined as unknown as ModelRegistry);
     runner.onError((error) => errors.push(error));
     tools = wrapRegisteredTools(runner.getAllRegisteredTools(), runner);
   };
@@ -93,7 +94,8 @@ export async function createHarness() {
       await fs.rm(base, { recursive: true, force: true });
     }
   };
-  return { base, cwd, agentDir, get runner() { return runner; }, messages, transcript, fixtureServer, write, globalConfig, projectConfig, wire, call, event, shutdown, reload, close };
+  const sessionEntries = () => sessionManager.getEntries();
+  return { base, cwd, agentDir, get runner() { return runner; }, sessionEntries, transcript, fixtureServer, write, globalConfig, projectConfig, wire, call, event, shutdown, reload, close };
 }
 
 export function isAlive(pid: number): boolean {
