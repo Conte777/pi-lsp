@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { matchesGlob } from "./glob";
 import type { LspServerConfig, PathPlaceholders, ResolvedCommand } from "./types";
 import { applyTemplate, applyTemplateArray, applyTemplateRecord } from "./template";
 
@@ -20,8 +21,62 @@ export function normalizeRelativePath(inputPath: string): string {
   return normalized === "" ? "." : normalized;
 }
 
+function hasGlobPattern(value: string): boolean {
+  return value.includes("*") || value.includes("?");
+}
+
+function matchMarkerSegments(currentDir: string, segments: string[], index: number): boolean {
+  const segment = segments[index];
+  if (segment === undefined) return true;
+  const isLast = index === segments.length - 1;
+
+  if (!hasGlobPattern(segment)) {
+    const nextPath = path.resolve(currentDir, segment);
+    if (!fs.existsSync(nextPath)) return false;
+    if (isLast) return true;
+    try {
+      return fs.statSync(nextPath).isDirectory() && matchMarkerSegments(nextPath, segments, index + 1);
+    } catch {
+      return false;
+    }
+  }
+
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(currentDir);
+  } catch {
+    return false;
+  }
+
+  for (const entry of entries) {
+    if (!matchesGlob(segment, entry)) continue;
+    const nextPath = path.join(currentDir, entry);
+    if (isLast) {
+      if (fs.existsSync(nextPath)) return true;
+      continue;
+    }
+    try {
+      if (fs.statSync(nextPath).isDirectory() && matchMarkerSegments(nextPath, segments, index + 1)) {
+        return true;
+      }
+    } catch {
+      // Ignore entries that vanished or cannot be stated.
+    }
+  }
+
+  return false;
+}
+
 export function markerExists(candidateDir: string, marker: string): boolean {
-  return fs.existsSync(path.resolve(candidateDir, marker));
+  if (!hasGlobPattern(marker)) {
+    return fs.existsSync(path.resolve(candidateDir, marker));
+  }
+
+  if (path.isAbsolute(marker)) return false;
+  const normalized = marker.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  const segments = normalized.split("/").filter(Boolean);
+  if (segments.length === 0) return false;
+  return matchMarkerSegments(candidateDir, segments, 0);
 }
 
 export function findProjectRoot(filePath: string, rootMarkers: string[] | undefined, fallbackRoot: string): string | undefined {

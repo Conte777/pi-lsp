@@ -89,6 +89,37 @@ test("matches roots and paths without starting irrelevant servers", async () => 
   expect((await h.wire()).filter((entry) => entry.started)).toHaveLength(2);
 });
 
+test("resolves project roots from glob root markers", async () => {
+  await h.write("dotnet/App.sln", "");
+  await h.write("dotnet/src/Program.cs", "ok");
+  await h.write("unrelated/Program.cs", "ok");
+  await h.write("fake/App.sln.bak", "");
+  await h.write("fake/sub/app12.csproj", "");
+  await fs.symlink(path.join(h.cwd, "fake/missing.sln"), path.join(h.cwd, "fake/Broken.sln"));
+  await h.write("fake/Program.cs", "ok");
+  await h.write("nested/sub/app1.csproj", "");
+  await h.write("nested/src/Service.cs", "ok");
+
+  await h.globalConfig([h.fixtureServer({ include: ["**/*.cs"], rootMarkers: ["*.sln", "*/app?.csproj"] })]);
+
+  expect(text(await h.event("unrelated/Program.cs"))).toContain("root markers not found");
+  expect(text(await h.event("fake/Program.cs"))).toContain("root markers not found");
+  expect(await h.wire()).toEqual([]);
+
+  expect(text(await h.event("dotnet/src/Program.cs"))).toContain("no diagnostics");
+  const dotnetRoot = path.join(h.cwd, "dotnet");
+  expect((await h.wire()).find((entry) => entry.started)).toMatchObject({ cwd: dotnetRoot, rootEnv: dotnetRoot });
+  expect((await h.wire()).find((entry) => entry.method === "initialize")).toMatchObject({
+    params: { rootUri: pathToFileURL(dotnetRoot).href },
+  });
+
+  expect(text(await h.event("nested/src/Service.cs"))).toContain("no diagnostics");
+  const nestedRoot = path.join(h.cwd, "nested");
+  const started = (await h.wire()).filter((entry) => entry.started);
+  expect(started).toHaveLength(2);
+  expect(started[1]).toMatchObject({ cwd: nestedRoot, rootEnv: nestedRoot });
+});
+
 test("delivers edit diagnostics and clears them after correction", async () => {
   await h.globalConfig([h.fixtureServer({ languageIdByExtension: { ".ts": "typescript" } })]);
   await h.write("main.ts", "BROKEN λ");

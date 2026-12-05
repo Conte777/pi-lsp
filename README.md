@@ -145,7 +145,7 @@ Path resolution:
 Placeholders:
 
 - `{workspace}` — Pi working directory or directory containing project `.pi` config
-- `{root}` — nearest directory containing one of `rootMarkers`
+- `{root}` — nearest directory containing one of `rootMarkers` (literal paths or glob patterns with `*`/`?`, such as `*.sln`, `*.csproj`, or `sub/*.json`)
 - `{file}` — absolute file path
 - `{relFile}` — file path relative to `{root}`
 - `{dir}` — absolute file directory
