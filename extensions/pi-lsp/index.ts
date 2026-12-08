@@ -24,7 +24,7 @@ import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-c
 import { Box, Spacer, Text } from "@earendil-works/pi-tui";
 import { loadLspConfig } from "../_shared/config";
 import { isPathIncluded, matchesAnyGlob } from "../_shared/glob";
-import { filePathToUri, findProjectRoot, normalizeRelativePath, resolveCommand, toAbsolutePath, uriToFilePath } from "../_shared/paths";
+import { comparisonPath, filePathToUri, findProjectRoot, normalizeRelativePath, resolveCommand, toAbsolutePath, uriToFilePath } from "../_shared/paths";
 import { formatLspDiagnostics, formatWarnings, hasIssueOutput, joinSections } from "../_shared/output";
 import { isExecutableAvailable } from "../_shared/runner";
 import type { LspServerConfig, StoredDiagnostics } from "../_shared/types";
@@ -182,7 +182,7 @@ class DiagnosticsStore {
   private readonly diagnostics = new Map<string, StoredDiagnostics>();
 
   private key(serverId: string, root: string, file: string): string {
-    return `${serverId}\u0000${root}\u0000${file}`;
+    return `${serverId}\u0000${comparisonPath(root)}\u0000${comparisonPath(file)}`;
   }
 
   set(serverId: string, root: string, uri: string, diagnostics: Diagnostic[], version?: number): void {
@@ -213,7 +213,7 @@ class DiagnosticsStore {
   }
 
   getAllForFile(file: string): StoredDiagnostics[] {
-    return [...this.diagnostics.values()].filter((entry) => entry.file === file);
+    return [...this.diagnostics.values()].filter((entry) => comparisonPath(entry.file) === comparisonPath(file));
   }
 }
 

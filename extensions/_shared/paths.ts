@@ -130,3 +130,10 @@ export function filePathToUri(filePath: string): string {
 export function uriToFilePath(uri: string): string {
   return fileURLToPath(uri);
 }
+
+// Windows file paths are case-insensitive: a server may publish the same file as
+// `c:\\x` while the tools query `C:\\x`. Compare on a normalized key so both match.
+export function comparisonPath(filePath: string): string {
+  const normalized = path.normalize(filePath);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}

@@ -4,6 +4,8 @@ import { createHarness, type Harness, isAlive } from "./harness";
 let h: Harness;
 beforeEach(async () => { h = await createHarness(); });
 afterEach(async () => { await h.close(); });
+const text = (result: Awaited<ReturnType<Harness["event"]>>) => result?.content?.filter((item) => item.type === "text").map((item) => item.text).join("\n") ?? "";
+
 
 test("concurrent navigation waits for initialization", async () => {
   await h.write("main.ts", "ok");
@@ -28,4 +30,15 @@ test("shutdown escalates when a subprocess ignores SIGTERM", async () => {
     if (pid && isAlive(pid)) process.kill(pid, "SIGKILL");
     await expect.poll(() => isAlive(pid as number)).toBe(false);
   }
+});
+
+test.skipIf(process.platform !== "win32")("matches diagnostics published with a different drive-letter case", async () => {
+  await h.globalConfig([h.fixtureServer({
+    languageIdByExtension: { ".ts": "typescript" },
+    env: { LSP_TRANSCRIPT: h.transcript, TEST_ROOT: h.cwd, LSP_MODE: "recase" },
+  })]);
+  await h.write("main.ts", "BROKEN λ");
+  const output = text(await h.event("main.ts"));
+  expect(output).toContain("Invalid fixture document");
+  expect(await h.call("lsp_diagnostics", { path: "main.ts" })).toContain("Invalid fixture document");
 });

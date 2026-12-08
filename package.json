@@ -1,12 +1,12 @@
 {
   "name": "pi-lsp",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Declarative Pi extension for LSP diagnostics and language-server navigation tools.",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Conte777/pi-lsp.git"
+    "url": "git+https://github.com/mystery4f/pi-lsp.git"
   },
   "keywords": [
     "pi-package",

@@ -17,10 +17,14 @@ const send = (message) => {
   const body = JSON.stringify({ jsonrpc: "2.0", ...message });
   process.stdout.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
 };
+// Windows servers normalize URIs (lower-case drive letter); mirror that when asked.
+const recaseUri = (uri) => mode === "recase"
+  ? uri.replace(/^file:\/\/\/([A-Za-z]):/, (_match, drive) => `file:///${String(drive).toLowerCase()}:`)
+  : uri;
 const publish = (uri, version, text) => send({
   method: "textDocument/publishDiagnostics",
   params: {
-    uri, version,
+    uri: recaseUri(uri), version,
     diagnostics: text.includes("BROKEN") ? [{
       range: { start: { line: 0, character: 2 }, end: { line: 0, character: 8 } },
       severity: 1, source: "wire-fixture", code: 17, message: "Invalid fixture document",
