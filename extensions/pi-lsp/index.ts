@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { buildSpawnSpec } from "../_shared/spawn";
 import type { MessageConnection } from "vscode-jsonrpc";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
 import {
@@ -260,10 +261,12 @@ class LspClient {
       throw new Error(`${server.id}: LSP binary not found: ${command.bin}`);
     }
 
-    const child = spawn(command.bin, command.args, {
+    const spec = buildSpawnSpec(command.bin, command.args);
+    const child = spawn(spec.file, spec.args, {
       cwd: command.cwd,
       env: command.env ? { ...process.env, ...command.env } : process.env,
       shell: false,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
       stdio: ["pipe", "pipe", "pipe"],
     });
 
