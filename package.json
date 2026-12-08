@@ -1,6 +1,6 @@
 {
   "name": "pi-lsp",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "Declarative Pi extension for LSP diagnostics and language-server navigation tools.",
   "type": "module",
   "license": "MIT",

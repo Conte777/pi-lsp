@@ -134,7 +134,7 @@ export function resolveCommand(id: string, command: LspServerConfig, options: {
   return {
     id,
     bin: resolveExecutable(applyTemplate(command.bin, values), options.root),
-    args: applyTemplateArray(command.args, values),
+    args: applyTemplateArray(command.args, values).map(expandHome),
     cwd: resolveWorkingDirectory(command.cwd, options.root, values),
     env: applyTemplateRecord(command.env, values),
     configPath,
