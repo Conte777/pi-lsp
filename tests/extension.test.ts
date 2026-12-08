@@ -135,6 +135,32 @@ test("forwards navigation and server workspace requests over JSON-RPC", async ()
   expect(wire.find((entry) => entry.id === "folders" && "result" in entry)).toMatchObject({ result: [{ uri: pathToFileURL(h.cwd).href }] });
 });
 
+test("expands home and placeholders inside initializationOptions", async () => {
+  const previousHome = process.env.HOME;
+  process.env.HOME = h.base;
+  try {
+    await h.globalConfig([h.fixtureServer({
+      initializationOptions: { tsserver: { path: "~/tools/ts/lib" }, list: ["{root}/sub"], count: 2, flag: true },
+    })]);
+    await h.write("main.ts", "ok");
+    await h.call("lsp_hover", { path: "main.ts", line: 0, character: 0 });
+    const init = (await h.wire()).find((entry) => entry.method === "initialize");
+    expect(init).toMatchObject({
+      params: {
+        initializationOptions: {
+          tsserver: { path: path.join(h.base, "tools/ts/lib") },
+          list: [`${h.cwd}/sub`],
+          count: 2,
+          flag: true,
+        },
+      },
+    });
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+  }
+});
+
 test("ignores failed writes and unrelated tools and cancels before starting", async () => {
   await h.globalConfig([h.fixtureServer()]);
   await h.write("main.ts", "ok");

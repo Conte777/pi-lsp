@@ -1,13 +1,32 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { LspServerConfig, PathPlaceholders, ResolvedCommand } from "./types";
 import { applyTemplate, applyTemplateArray, applyTemplateRecord } from "./template";
 
+// HOME is not always present on Windows; fall back to the platform home directory.
+function homeDir(): string {
+  return process.env.HOME ?? os.homedir();
+}
+
 export function expandHome(input: string): string {
-  if (input === "~") return process.env.HOME ?? input;
-  if (input.startsWith("~/")) return path.join(process.env.HOME ?? "~", input.slice(2));
+  if (input === "~") return homeDir();
+  if (input.startsWith("~/")) return path.join(homeDir(), input.slice(2));
   return input;
+}
+
+// initializationOptions reach the server verbatim, so expand `~` and path
+// placeholders inside their strings too. Other value types pass through.
+export function expandValue(value: unknown, values: PathPlaceholders): unknown {
+  if (typeof value === "string") return expandHome(applyTemplate(value, values));
+  if (Array.isArray(value)) return value.map((item) => expandValue(item, values));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, expandValue(item, values)]),
+    );
+  }
+  return value;
 }
 
 export function toAbsolutePath(inputPath: string, cwd: string): string {
@@ -115,7 +134,7 @@ export function resolveCommand(id: string, command: LspServerConfig, options: {
   return {
     id,
     bin: resolveExecutable(applyTemplate(command.bin, values), options.root),
-    args: applyTemplateArray(command.args, values),
+    args: applyTemplateArray(command.args, values).map(expandHome),
     cwd: resolveWorkingDirectory(command.cwd, options.root, values),
     env: applyTemplateRecord(command.env, values),
     configPath,
@@ -129,4 +148,11 @@ export function filePathToUri(filePath: string): string {
 
 export function uriToFilePath(uri: string): string {
   return fileURLToPath(uri);
+}
+
+// Windows file paths are case-insensitive: a server may publish the same file as
+// `c:\\x` while the tools query `C:\\x`. Compare on a normalized key so both match.
+export function comparisonPath(filePath: string): string {
+  const normalized = path.normalize(filePath);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }

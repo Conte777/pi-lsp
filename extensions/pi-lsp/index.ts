@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { buildSpawnSpec } from "../_shared/spawn";
 import type { MessageConnection } from "vscode-jsonrpc";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
 import {
@@ -24,10 +25,10 @@ import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-c
 import { Box, Spacer, Text } from "@earendil-works/pi-tui";
 import { loadLspConfig } from "../_shared/config";
 import { isPathIncluded, matchesAnyGlob } from "../_shared/glob";
-import { filePathToUri, findProjectRoot, normalizeRelativePath, resolveCommand, toAbsolutePath, uriToFilePath } from "../_shared/paths";
+import { comparisonPath, expandValue, filePathToUri, findProjectRoot, normalizeRelativePath, resolveCommand, toAbsolutePath, uriToFilePath } from "../_shared/paths";
 import { formatLspDiagnostics, formatWarnings, hasIssueOutput, joinSections } from "../_shared/output";
-import { isExecutableAvailable } from "../_shared/runner";
-import type { LspServerConfig, StoredDiagnostics } from "../_shared/types";
+import { findExecutable, isExecutableAvailable } from "../_shared/runner";
+import type { LspServerConfig, PathPlaceholders, StoredDiagnostics } from "../_shared/types";
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 45_000;
 const DIAGNOSTICS_ENTRY_TYPE = "pi-lsp-diagnostics";
@@ -182,7 +183,7 @@ class DiagnosticsStore {
   private readonly diagnostics = new Map<string, StoredDiagnostics>();
 
   private key(serverId: string, root: string, file: string): string {
-    return `${serverId}\u0000${root}\u0000${file}`;
+    return `${serverId}\u0000${comparisonPath(root)}\u0000${comparisonPath(file)}`;
   }
 
   set(serverId: string, root: string, uri: string, diagnostics: Diagnostic[], version?: number): void {
@@ -213,7 +214,7 @@ class DiagnosticsStore {
   }
 
   getAllForFile(file: string): StoredDiagnostics[] {
-    return [...this.diagnostics.values()].filter((entry) => entry.file === file);
+    return [...this.diagnostics.values()].filter((entry) => comparisonPath(entry.file) === comparisonPath(file));
   }
 }
 
@@ -260,10 +261,12 @@ class LspClient {
       throw new Error(`${server.id}: LSP binary not found: ${command.bin}`);
     }
 
-    const child = spawn(command.bin, command.args, {
+    const spec = buildSpawnSpec(findExecutable(command.bin) ?? command.bin, command.args);
+    const child = spawn(spec.file, spec.args, {
       cwd: command.cwd,
       env: command.env ? { ...process.env, ...command.env } : process.env,
       shell: false,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
       stdio: ["pipe", "pipe", "pipe"],
     });
 
@@ -291,7 +294,7 @@ class LspClient {
     connection.listen();
 
     const initializeResult = (await withTimeout(
-      connection.sendRequest(InitializeRequest.method, this.initializeParams()),
+      connection.sendRequest(InitializeRequest.method, this.initializeParams(command.placeholders)),
       this.server.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS,
       `${this.server.id} initialize`,
     )) as InitializeResult;
@@ -305,7 +308,7 @@ class LspClient {
     if (signal?.aborted) throw new Error("aborted");
   }
 
-  private initializeParams() {
+  private initializeParams(placeholders: PathPlaceholders) {
     const rootUri = filePathToUri(this.root);
     return {
       processId: process.pid,
@@ -334,7 +337,7 @@ class LspClient {
           documentSymbol: {},
         },
       },
-      initializationOptions: this.server.initializationOptions ?? {},
+      initializationOptions: expandValue(this.server.initializationOptions ?? {}, placeholders),
     };
   }
 
