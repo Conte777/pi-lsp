@@ -24,10 +24,10 @@ import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-c
 import { Box, Spacer, Text } from "@earendil-works/pi-tui";
 import { loadLspConfig } from "../_shared/config";
 import { isPathIncluded, matchesAnyGlob } from "../_shared/glob";
-import { comparisonPath, filePathToUri, findProjectRoot, normalizeRelativePath, resolveCommand, toAbsolutePath, uriToFilePath } from "../_shared/paths";
+import { comparisonPath, expandValue, filePathToUri, findProjectRoot, normalizeRelativePath, resolveCommand, toAbsolutePath, uriToFilePath } from "../_shared/paths";
 import { formatLspDiagnostics, formatWarnings, hasIssueOutput, joinSections } from "../_shared/output";
 import { isExecutableAvailable } from "../_shared/runner";
-import type { LspServerConfig, StoredDiagnostics } from "../_shared/types";
+import type { LspServerConfig, PathPlaceholders, StoredDiagnostics } from "../_shared/types";
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 45_000;
 const DIAGNOSTICS_ENTRY_TYPE = "pi-lsp-diagnostics";
@@ -291,7 +291,7 @@ class LspClient {
     connection.listen();
 
     const initializeResult = (await withTimeout(
-      connection.sendRequest(InitializeRequest.method, this.initializeParams()),
+      connection.sendRequest(InitializeRequest.method, this.initializeParams(command.placeholders)),
       this.server.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS,
       `${this.server.id} initialize`,
     )) as InitializeResult;
@@ -305,7 +305,7 @@ class LspClient {
     if (signal?.aborted) throw new Error("aborted");
   }
 
-  private initializeParams() {
+  private initializeParams(placeholders: PathPlaceholders) {
     const rootUri = filePathToUri(this.root);
     return {
       processId: process.pid,
@@ -334,7 +334,7 @@ class LspClient {
           documentSymbol: {},
         },
       },
-      initializationOptions: this.server.initializationOptions ?? {},
+      initializationOptions: expandValue(this.server.initializationOptions ?? {}, placeholders),
     };
   }
 
