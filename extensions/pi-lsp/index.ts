@@ -27,7 +27,7 @@ import { loadLspConfig } from "../_shared/config";
 import { isPathIncluded, matchesAnyGlob } from "../_shared/glob";
 import { comparisonPath, expandValue, filePathToUri, findProjectRoot, normalizeRelativePath, resolveCommand, toAbsolutePath, uriToFilePath } from "../_shared/paths";
 import { formatLspDiagnostics, formatWarnings, hasIssueOutput, joinSections } from "../_shared/output";
-import { isExecutableAvailable } from "../_shared/runner";
+import { findExecutable, isExecutableAvailable } from "../_shared/runner";
 import type { LspServerConfig, PathPlaceholders, StoredDiagnostics } from "../_shared/types";
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 45_000;
@@ -261,7 +261,7 @@ class LspClient {
       throw new Error(`${server.id}: LSP binary not found: ${command.bin}`);
     }
 
-    const spec = buildSpawnSpec(command.bin, command.args);
+    const spec = buildSpawnSpec(findExecutable(command.bin) ?? command.bin, command.args);
     const child = spawn(spec.file, spec.args, {
       cwd: command.cwd,
       env: command.env ? { ...process.env, ...command.env } : process.env,
