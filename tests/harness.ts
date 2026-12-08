@@ -22,6 +22,21 @@ export interface WireEntry {
   result?: unknown;
 }
 
+// Windows keeps a directory locked while a just-killed child still holds it as its cwd.
+// Retry briefly instead of failing teardown with EBUSY.
+async function removeWithRetry(target: string, attempts = 20): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fs.rm(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= attempts || (code !== "EBUSY" && code !== "EPERM")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
 export async function createHarness() {
   const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "pi-lsp-test-")));
   const cwd = path.join(base, "workspace with spaces");
@@ -91,7 +106,7 @@ export async function createHarness() {
       for (const entry of await wire()) if (entry.started && isAlive(entry.started)) process.kill(entry.started, "SIGKILL");
       if (previous === undefined) delete process.env.PI_AGENT_DIR;
       else process.env.PI_AGENT_DIR = previous;
-      await fs.rm(base, { recursive: true, force: true });
+      await removeWithRetry(base);
     }
   };
   const sessionEntries = () => sessionManager.getEntries();
