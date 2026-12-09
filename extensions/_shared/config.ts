@@ -3,7 +3,7 @@ import path from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { findUp } from "./paths";
 import { askProjectConfigTrust, sha256 } from "./trust";
-import type { ConfigLayer, LoadedConfig, LspConfigFile, LspServerConfig, MatchableConfig } from "./types";
+import type { ConfigLayer, DiagnosticsMode, LoadedConfig, LspConfigFile, LspServerConfig, MatchableConfig } from "./types";
 
 function defaultAgentDir(): string {
   return process.env.PI_AGENT_DIR ?? path.join(process.env.HOME ?? "", ".pi", "agent");
@@ -36,6 +36,10 @@ function cleanBoolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
+function cleanDiagnosticsMode(value: unknown): DiagnosticsMode | undefined {
+  return value === "all" || value === "delta" ? value : undefined;
+}
+
 function cleanMatchable<T extends MatchableConfig>(object: Record<string, unknown>, extra: Omit<T, keyof MatchableConfig>): T | undefined {
   if (typeof object.id !== "string" || object.id.trim() === "") return undefined;
   return {
@@ -51,6 +55,7 @@ function cleanMatchable<T extends MatchableConfig>(object: Record<string, unknow
 
 function parseLspItems(parsed: unknown): LspServerConfig[] {
   const root = asObject(parsed) as LspConfigFile | undefined;
+  const defaultDiagnosticsMode = cleanDiagnosticsMode(root?.diagnosticsMode);
   const servers = Array.isArray(root?.servers) ? root.servers : [];
   const out: LspServerConfig[] = [];
 
@@ -69,6 +74,7 @@ function parseLspItems(parsed: unknown): LspServerConfig[] {
       languageIdByExtension: cleanStringRecord(object.languageIdByExtension),
       startupTimeoutMs: cleanNumber(object.startupTimeoutMs),
       diagnosticsWaitMs: cleanNumber(object.diagnosticsWaitMs),
+      diagnosticsMode: cleanDiagnosticsMode(object.diagnosticsMode) ?? defaultDiagnosticsMode,
       initializationOptions: object.initializationOptions,
       settings: object.settings,
     });

@@ -53,6 +53,29 @@ export function formatLspDiagnostics(serverId: string, file: string, diagnostics
   return `⚠️ ${serverId}:\n${rendered.join("\n")}`;
 }
 
+export function formatLspDiagnosticsDelta(
+  serverId: string,
+  file: string,
+  fresh: Diagnostic[],
+  resolved: number,
+  remaining: number,
+  root?: string,
+): string {
+  if (fresh.length === 0) {
+    if (resolved === 0) return "";
+    const noun = resolved === 1 ? "diagnostic" : "diagnostics";
+    const tail = remaining > 0 ? ` (${remaining} still outstanding)` : " — file clean";
+    return `✅ ${serverId}: ${resolved} previously reported ${noun} resolved${tail}`;
+  }
+  const rendered = fresh.slice(0, 20).map((diagnostic) => formatDiagnostic(file, diagnostic, root));
+  if (fresh.length > 20) rendered.push(`… ${fresh.length - 20} more new diagnostics`);
+  if (resolved > 0) {
+    const noun = resolved === 1 ? "diagnostic" : "diagnostics";
+    rendered.push(`(${resolved} previously reported ${noun} resolved)`);
+  }
+  return `⚠️ ${serverId} (${fresh.length} new):\n${rendered.join("\n")}`;
+}
+
 export function hasIssueOutput(output: string): boolean {
   return output.includes("⚠️");
 }

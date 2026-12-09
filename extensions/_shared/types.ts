@@ -1,6 +1,7 @@
 import type { Diagnostic } from "vscode-languageserver-protocol";
 
 export type ConfigKind = "lsp";
+export type DiagnosticsMode = "all" | "delta";
 
 export interface MatchableConfig {
   id: string;
@@ -20,12 +21,14 @@ export interface LspServerConfig extends MatchableConfig {
   languageIdByExtension?: Record<string, string>;
   startupTimeoutMs?: number;
   diagnosticsWaitMs?: number;
+  diagnosticsMode?: DiagnosticsMode;
   initializationOptions?: unknown;
   settings?: unknown;
 }
 
 export interface LspConfigFile {
   version?: number;
+  diagnosticsMode?: DiagnosticsMode;
   servers?: LspServerConfig[];
 }
 

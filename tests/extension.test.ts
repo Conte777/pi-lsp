@@ -197,3 +197,74 @@ test("validates navigation files before starting a server", async () => {
   expect(await h.call("lsp_hover", params)).toContain("fixture hover");
   expect((await h.wire()).filter((entry) => entry.started)).toHaveLength(1);
 });
+
+test("pulls diagnostics over textDocument/diagnostic without waiting for diagnosticsWaitMs", async () => {
+  await h.globalConfig([h.fixtureServer({
+    diagnosticsWaitMs: 10_000,
+    env: { LSP_TRANSCRIPT: h.transcript, LSP_MODE: "pull-retrigger" },
+  })]);
+  await h.write("main.ts", "BROKEN");
+  const started = Date.now();
+  const first = text(await h.event("main.ts"));
+  expect(Date.now() - started).toBeLessThan(3_000);
+  expect(first).toContain("main.ts:1:3 - error: wire-fixture: Invalid fixture document [17]");
+  expect(await h.call("lsp_diagnostics", { path: "main.ts" })).toContain("Invalid fixture document");
+
+  // Unchanged report keeps cached diagnostics and passes previousResultId.
+  await h.write("main.ts", "BROKEN // comment");
+  const second = text(await h.event("main.ts", "edit"));
+  expect(second).toContain("Invalid fixture document");
+
+  // Fixing clears pulled diagnostics.
+  await h.write("main.ts", "fixed");
+  const third = text(await h.event("main.ts", "edit"));
+  expect(third).toContain("no diagnostics");
+  expect(await h.call("lsp_diagnostics", { path: "main.ts" })).toContain("no diagnostics recorded");
+
+  const pulls = (await h.wire()).filter((entry) => entry.method === "textDocument/diagnostic");
+  expect(pulls).toHaveLength(4); // initial ServerCancelled + retry + unchanged + fixed
+  expect(pulls[0]).toMatchObject({ params: { identifier: "wire-pull" } });
+  expect(pulls[2]).toMatchObject({ params: { identifier: "wire-pull", previousResultId: "pull-17" } });
+});
+
+test("reports only diagnostic deltas and stays quiet on clean edits in delta mode", async () => {
+  await fs.writeFile(
+    path.join(h.agentDir, "lsp.json"),
+    JSON.stringify({ diagnosticsMode: "delta", servers: [h.fixtureServer()] }),
+  );
+  // Clean initial edit stays silent.
+  await h.write("main.ts", "ok");
+  expect(await h.event("main.ts")).toBeUndefined();
+  expect(h.sessionEntries()).toHaveLength(0);
+
+  // Introducing a diagnostic reports it as new and records a UI card.
+  await h.write("main.ts", "BROKEN");
+  const introduced = text(await h.event("main.ts", "edit"));
+  expect(introduced).toContain("fixture (1 new):");
+  expect(introduced).toContain("Invalid fixture document");
+  expect(h.sessionEntries()).toHaveLength(1);
+
+  // Shifting the same diagnostic down a line stays silent.
+  await h.write("main.ts", "\n\nBROKEN");
+  expect(await h.event("main.ts", "edit")).toBeUndefined();
+
+  // Adding a second diagnostic reports only the newly introduced one.
+  await h.write("main.ts", "\n\nBROKEN\nSECOND");
+  const added = text(await h.event("main.ts", "edit"));
+  expect(added).toContain("fixture (1 new):");
+  expect(added).toContain("Second fixture diagnostic");
+  expect(added).not.toContain("Invalid fixture document");
+
+  // Resolving one diagnostic reports resolution while lsp_diagnostics still returns full state.
+  await h.write("main.ts", "\n\nBROKEN");
+  const partial = text(await h.event("main.ts", "edit"));
+  expect(partial).toContain("1 previously reported diagnostic resolved (1 still outstanding)");
+  expect(await h.call("lsp_diagnostics", { path: "main.ts" })).toContain("Invalid fixture document");
+
+  // Resolving the final diagnostic reports file clean; subsequent clean edits stay silent.
+  await h.write("main.ts", "fixed");
+  const cleaned = text(await h.event("main.ts", "edit"));
+  expect(cleaned).toContain("1 previously reported diagnostic resolved — file clean");
+  await h.write("main.ts", "fixed again");
+  expect(await h.event("main.ts", "edit")).toBeUndefined();
+});
