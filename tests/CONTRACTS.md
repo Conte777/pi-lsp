@@ -22,6 +22,7 @@ There was no prior coverage. No tests are source inventories or helper replays.
 | validates navigation files before starting a server | Navigation obeys maxFileSizeBytes and rejects missing files before spawning | Navigation bypasses the edit path's guard; share file preparation | Missing file and oversized file reject with no child transcript; smaller file navigates successfully |
 | concurrent navigation waits for initialization | No document request precedes initialize response | Connection is assigned before the initialization promise resolves; concurrent tool enters early | Slow independent peer rejects pre-initialization traffic; both public calls must fulfill |
 | shutdown escalates when a subprocess ignores SIGTERM | Session shutdown eventually terminates an uncooperative server | ChildProcess.killed means signal sent, not process exited; fallback never fires | Actual peer ignores exit/SIGTERM; PID must disappear after escalation deadline |
+| skips redundant didChange when document text is unchanged | Concurrent and repeated navigation on an unchanged file does not send spurious didChange notifications | Unconditional didChange bumps version on read-only calls, causing strict LSP servers (e.g. ty) to cancel in-flight concurrent navigation with ContentModified | Concurrent hover + definition sends one didOpen and zero didChange; modifying text sends one didChange at version 2 |
 
 All tests pass the four-question authoring gate: each row states its behavior,
 failure, unique owner and observable proof; none requires a production seam.
