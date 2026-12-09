@@ -9,6 +9,7 @@ import {
   DidChangeTextDocumentNotification,
   DidOpenTextDocumentNotification,
   DidSaveTextDocumentNotification,
+  DocumentDiagnosticRequest,
   DocumentSymbolRequest,
   HoverRequest,
   InitializeRequest,
@@ -16,6 +17,7 @@ import {
   PublishDiagnosticsNotification,
   ReferencesRequest,
   type Diagnostic,
+  type DocumentDiagnosticReport,
   type InitializeResult,
   type ServerCapabilities,
 } from "vscode-languageserver-protocol";
@@ -25,7 +27,7 @@ import { Box, Spacer, Text } from "@earendil-works/pi-tui";
 import { loadLspConfig } from "../_shared/config";
 import { isPathIncluded, matchesAnyGlob } from "../_shared/glob";
 import { filePathToUri, findProjectRoot, normalizeRelativePath, resolveCommand, toAbsolutePath, uriToFilePath } from "../_shared/paths";
-import { formatLspDiagnostics, formatWarnings, hasIssueOutput, joinSections } from "../_shared/output";
+import { formatLspDiagnostics, formatLspDiagnosticsDelta, formatWarnings, hasIssueOutput, joinSections } from "../_shared/output";
 import { isExecutableAvailable } from "../_shared/runner";
 import type { LspServerConfig, StoredDiagnostics } from "../_shared/types";
 
@@ -34,6 +36,7 @@ const DIAGNOSTICS_ENTRY_TYPE = "pi-lsp-diagnostics";
 const DEFAULT_DIAGNOSTICS_WAIT_MS = 1_500;
 const DEFAULT_MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
+const PULL_DIAGNOSTICS_RETRIGGER_MS = 150;
 const SHUTDOWN_WRITE_TIMEOUT_MS = 100;
 
 interface MatchedServer {
@@ -136,6 +139,30 @@ function supportsSave(capabilities: ServerCapabilities | undefined): boolean {
   return !!sync.save;
 }
 
+function supportsPullDiagnostics(capabilities: ServerCapabilities | undefined): boolean {
+  return Boolean(capabilities?.diagnosticProvider);
+}
+
+function pullDiagnosticsIdentifier(capabilities: ServerCapabilities | undefined): string | undefined {
+  const provider = capabilities?.diagnosticProvider;
+  if (!provider || typeof provider !== "object") return undefined;
+  return typeof provider.identifier === "string" && provider.identifier.length > 0 ? provider.identifier : undefined;
+}
+
+function shouldRetriggerPullDiagnostics(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { code?: unknown; data?: unknown };
+  if (candidate.code !== -32802) return false;
+  return Boolean(candidate.data && typeof candidate.data === "object" && (candidate.data as { retriggerRequest?: unknown }).retriggerRequest === true);
+}
+
+function diagnosticSignature(diagnostic: Diagnostic): string {
+  const severity = diagnostic.severity ?? "";
+  const source = diagnostic.source ?? "";
+  const code = diagnostic.code === undefined ? "" : String(diagnostic.code);
+  return `${severity}\u0000${source}\u0000${code}\u0000${diagnostic.message}`;
+}
+
 function clientKey(serverId: string, root: string): string {
   return `${serverId}\u0000${root}`;
 }
@@ -180,6 +207,7 @@ function registerDiagnosticsRenderer(pi: ExtensionAPI): void {
 
 class DiagnosticsStore {
   private readonly diagnostics = new Map<string, StoredDiagnostics>();
+  private readonly baselines = new Map<string, Map<string, number>>();
 
   private key(serverId: string, root: string, file: string): string {
     return `${serverId}\u0000${root}\u0000${file}`;
@@ -206,6 +234,38 @@ class DiagnosticsStore {
     return this.diagnostics.get(this.key(serverId, root, file));
   }
 
+  diffBaseline(
+    serverId: string,
+    root: string,
+    file: string,
+    current: Diagnostic[],
+  ): { fresh: Diagnostic[]; resolved: number; remaining: number } {
+    const key = this.key(serverId, root, file);
+    const prev = this.baselines.get(key);
+    const remainingPrev = prev ? new Map(prev) : undefined;
+    const nextCounts = new Map<string, number>();
+    const fresh: Diagnostic[] = [];
+
+    for (const diagnostic of current) {
+      const signature = diagnosticSignature(diagnostic);
+      nextCounts.set(signature, (nextCounts.get(signature) ?? 0) + 1);
+      const prevCount = remainingPrev?.get(signature) ?? 0;
+      if (prevCount > 0 && remainingPrev) {
+        remainingPrev.set(signature, prevCount - 1);
+      } else {
+        fresh.push(diagnostic);
+      }
+    }
+
+    let resolved = 0;
+    if (remainingPrev) {
+      for (const count of remainingPrev.values()) resolved += count;
+    }
+
+    this.baselines.set(key, nextCounts);
+    return { fresh, resolved, remaining: current.length };
+  }
+
   clear(serverId: string, root: string): void {
     for (const [key, entry] of this.diagnostics) {
       if (entry.serverId === serverId && entry.root === root) this.diagnostics.delete(key);
@@ -222,6 +282,7 @@ class LspClient {
   private connection: MessageConnection | undefined;
   private capabilities: ServerCapabilities | undefined;
   private readonly documents = new Map<string, OpenDocument>();
+  private readonly diagnosticResultIds = new Map<string, string>();
   private startPromise: Promise<void> | undefined;
   private failure: { retryAt: number; attempts: number; reason: string } | undefined;
   private stopped = false;
@@ -284,6 +345,7 @@ class LspClient {
       this.connection = undefined;
       this.startPromise = undefined;
       this.documents.clear();
+      this.diagnosticResultIds.clear();
       this.diagnostics.clear(this.server.id, this.root);
     });
 
@@ -328,6 +390,10 @@ class LspClient {
             relatedInformation: true,
             versionSupport: true,
           },
+          diagnostic: {
+            dynamicRegistration: false,
+            relatedDocumentSupport: false,
+          },
           hover: {},
           definition: {},
           references: {},
@@ -360,6 +426,7 @@ class LspClient {
     anyConnection.onRequest("client/registerCapability", () => null);
     anyConnection.onRequest("client/unregisterCapability", () => null);
     anyConnection.onRequest("window/workDoneProgress/create", () => null);
+    anyConnection.onRequest("workspace/diagnostic/refresh", () => null);
     anyConnection.onNotification("window/logMessage", () => undefined);
     anyConnection.onNotification("telemetry/event", () => undefined);
   }
@@ -459,12 +526,60 @@ class LspClient {
     await this.openOrChange(file, languageIdForFile(server, file), text);
   }
 
+  private async pullDiagnostics(file: string, signal?: AbortSignal): Promise<void> {
+    if (!this.connection) throw new Error(`${this.server.id}: LSP connection unavailable`);
+    const doc = this.documents.get(file);
+    if (!doc) return;
+
+    const identifier = pullDiagnosticsIdentifier(this.capabilities);
+    const requestOnce = async (): Promise<DocumentDiagnosticReport | null | undefined> => {
+      if (signal?.aborted) throw new Error("aborted");
+      if (!this.connection) throw new Error(`${this.server.id}: LSP connection unavailable`);
+      const previousResultId = this.diagnosticResultIds.get(file);
+      return (await withTimeout(
+        this.connection.sendRequest(DocumentDiagnosticRequest.method, {
+          textDocument: { uri: doc.uri },
+          ...(identifier ? { identifier } : {}),
+          ...(previousResultId ? { previousResultId } : {}),
+        }),
+        REQUEST_TIMEOUT_MS,
+        `${this.server.id} diagnostic`,
+      )) as DocumentDiagnosticReport | null | undefined;
+    };
+
+    let report: DocumentDiagnosticReport | null | undefined;
+    try {
+      report = await requestOnce();
+    } catch (error) {
+      if (!shouldRetriggerPullDiagnostics(error)) throw error;
+      await delay(PULL_DIAGNOSTICS_RETRIGGER_MS, signal);
+      report = await requestOnce();
+    }
+
+    if (!report || typeof report !== "object") return;
+    if (report.kind === "full" && Array.isArray(report.items)) {
+      if (typeof report.resultId === "string") this.diagnosticResultIds.set(file, report.resultId);
+      else this.diagnosticResultIds.delete(file);
+      this.diagnostics.set(this.server.id, this.root, doc.uri, report.items, doc.version);
+    } else if (report.kind === "unchanged" && typeof report.resultId === "string") {
+      this.diagnosticResultIds.set(file, report.resultId);
+    }
+  }
+
   async updateDiagnostics(file: string, server: LspServerConfig, workspace: string, signal?: AbortSignal): Promise<string> {
     await this.prepareDocument(file, server, workspace, signal);
     await this.didSave(file);
-    await delay(server.diagnosticsWaitMs ?? DEFAULT_DIAGNOSTICS_WAIT_MS, signal);
-    const entry = this.diagnostics.get(this.server.id, this.root, file);
-    return formatLspDiagnostics(this.server.id, file, entry?.diagnostics ?? [], this.root);
+    if (supportsPullDiagnostics(this.capabilities)) {
+      await this.pullDiagnostics(file, signal);
+    } else {
+      await delay(server.diagnosticsWaitMs ?? DEFAULT_DIAGNOSTICS_WAIT_MS, signal);
+    }
+    const diagnostics = this.diagnostics.get(this.server.id, this.root, file)?.diagnostics ?? [];
+    if (server.diagnosticsMode === "delta") {
+      const delta = this.diagnostics.diffBaseline(this.server.id, this.root, file, diagnostics);
+      return formatLspDiagnosticsDelta(this.server.id, file, delta.fresh, delta.resolved, delta.remaining, this.root);
+    }
+    return formatLspDiagnostics(this.server.id, file, diagnostics, this.root);
   }
 
   async navigate(file: string, server: LspServerConfig, workspace: string, request: NavigationRequest, signal?: AbortSignal): Promise<unknown> {
@@ -488,6 +603,7 @@ class LspClient {
     this.connection = undefined;
     this.process = undefined;
     this.documents.clear();
+    this.diagnosticResultIds.clear();
     this.diagnostics.clear(this.server.id, this.root);
 
     if (child) {

@@ -117,10 +117,22 @@ After a successful `write` or `edit`:
 4. reads the current file content;
 5. sends `textDocument/didOpen` or `textDocument/didChange`;
 6. sends `textDocument/didSave` when the server supports save;
-7. waits `diagnosticsWaitMs`;
+7. if the server advertises LSP 3.17 pull diagnostics (`diagnosticProvider`, e.g. `ty server`, `ruff server`), requests `textDocument/diagnostic` directly (retrying once on `ServerCancelled` with `retriggerRequest`); otherwise waits `diagnosticsWaitMs` for `textDocument/publishDiagnostics`;
 8. appends the latest diagnostics to the original tool result.
 
 Diagnostics do **not** make `write` / `edit` fail. They are extra context for the model. Summaries that contain issues are also sent as a user-visible, tool-styled diagnostic notice.
+
+### Diagnostic modes (`diagnosticsMode`)
+
+By default (`"diagnosticsMode": "all"`), every `write`/`edit` appends the full current diagnostic list (or `✅ <server>: no diagnostics`).
+
+Set `"diagnosticsMode": "delta"` either at the top level of `lsp.json` (as a default for all servers in that file) or on individual server entries to reduce context noise:
+
+- clean files with no changes stay silent (nothing appended to the tool result);
+- unchanged diagnostics stay silent even when line numbers shift;
+- only newly introduced diagnostics are reported on subsequent edits;
+- when previously reported diagnostics are fixed, a one-line resolution summary is appended;
+- `lsp_diagnostics({ path })` always returns the full current diagnostic list.
 
 On `session_shutdown`, the extension sends `shutdown`, then `exit`, then kills the process as fallback.
 
