@@ -382,6 +382,10 @@ class LspClient {
       return doc;
     }
 
+    if (existing.text === text && existing.languageId === languageId) {
+      return existing;
+    }
+
     const doc = { ...existing, version: existing.version + 1, text };
     this.documents.set(file, doc);
     await this.connection.sendNotification(DidChangeTextDocumentNotification.method, {
